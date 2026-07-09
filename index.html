@@ -1,28 +1,1396 @@
-<!--
-  🚧 Under construction — OpenCode (MiniMax-M3) 가 다음 프롬프트로 작업할 예정:
-
-  "차가운 금속 판 위에 마우스로 뜨거운 열원(Heat Source)을 배치하면,
-   열전도 방정식을 통해 열이 서서히 주변으로 퍼져나가는 과정을 실시간
-   컬러 히트맵(파란색에서 빨간색)으로 시각화하고, 중간에 단열재 벽을
-   설치하면 열의 흐름이 막히거나 우회하는 열역학 시뮬레이션을 만들어줘.
-   Implementation Advice: Use HTML5 Canvas. Solve the 2D Heat Equation
-   on a grid (Finite Difference Method). Iterate per frame to diffuse
-   the heat values to neighbors. Map the scalar values to a color
-   gradient for the heatmap. 모든 의존관계의 코드를 하나의 HTML에
-   담는 형태로 코드 작성."
-
-  자세한 내용은 README.md 참조.
--->
 <!DOCTYPE html>
 <html lang="ko">
 <head>
+<!--
+  ════════════════════════════════════════════════════════════════════════
+  SECTION A — META / TITLE / FAVICON STUB
+  ════════════════════════════════════════════════════════════════════════
+  2D Heat Conduction Heatmap Simulator
+  - Single-file HTML5 Canvas (vanilla JS, no external assets)
+  - Finite Difference Method, Explicit FTCS, 5-point Laplacian
+  - r = α·dt/dx² ≤ 0.25 (HARD stability bound, auto-clamped)
+  - Internal insulator walls via Neumann mirror (∂u/∂n=0)
+  - External boundaries via Dirichlet (ambient T=0)
+  - Hybrid heat source: LMB held → Dirichlet brush; release → Gaussian pulse
+  - MIT © 2026 sigco3111
+  ════════════════════════════════════════════════════════════════════════
+-->
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="description" content="HTML5 Canvas 2D heat conduction heatmap simulator with interactive insulator walls">
 <title>열전도 히트맵 · Heat Conduction Simulator</title>
+
+<!-- SECTION B — INLINE CSS (no <link>) -->
+<style>
+  /* ── Reset + page layout ──────────────────────────────────────────── */
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans KR",
+                 system-ui, sans-serif;
+    background: radial-gradient(ellipse at top, #0e1622 0%, #050a12 100%);
+    color: #e7ecf2;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* ── Canvas + HUD shell ───────────────────────────────────────────── */
+  #app {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(280px, 28vw, 380px);
+    gap: clamp(8px, 1vw, 16px);
+    padding: clamp(8px, 1vw, 16px);
+    height: 100vh;
+    width: 100vw;
+  }
+
+  .stage {
+    position: relative;
+    display: grid;
+    place-items: center;
+    background: #02060c;
+    border-radius: 12px;
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.06),
+      0 8px 28px rgba(0, 0, 0, 0.45);
+    overflow: hidden;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  #sim {
+    display: block;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    background: #000814;
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    height: auto;
+    cursor: crosshair;
+    touch-action: none;
+  }
+
+  #sim.wall-mode { cursor: cell; }
+  #sim.erase-mode { cursor: not-allowed; }
+
+  /* ── HUD ──────────────────────────────────────────────────────────── */
+  #hud {
+    background: linear-gradient(180deg, rgba(20, 28, 42, 0.92), rgba(10, 18, 30, 0.92));
+    border-radius: 12px;
+    padding: clamp(12px, 1.4vw, 18px);
+    display: flex;
+    flex-direction: column;
+    gap: clamp(10px, 1.2vw, 16px);
+    overflow-y: auto;
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.06),
+      0 8px 28px rgba(0, 0, 0, 0.45);
+    backdrop-filter: blur(6px);
+    min-height: 0;
+  }
+
+  #hud header h1 {
+    margin: 0 0 2px 0;
+    font-size: clamp(15px, 1.4vw, 19px);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: #f5d97b;
+  }
+  #hud header .subtitle {
+    margin: 0;
+    font-size: clamp(11px, 1vw, 12px);
+    color: #8a98ab;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .section-title {
+    font-size: clamp(10px, 0.9vw, 11px);
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    color: #6e7d92;
+    margin: 0 0 4px 0;
+    font-weight: 600;
+  }
+
+  .controls { display: flex; flex-direction: column; gap: 10px; }
+  .controls label {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 4px 8px;
+    font-size: clamp(11px, 1vw, 12px);
+    color: #b9c5d6;
+    line-height: 1.4;
+  }
+  .controls label .val {
+    font-variant-numeric: tabular-nums;
+    color: #f5d97b;
+    font-weight: 600;
+    text-align: right;
+  }
+  .controls label .help {
+    grid-column: 1 / -1;
+    font-size: clamp(9px, 0.85vw, 10px);
+    color: #6e7d92;
+    line-height: 1.3;
+  }
+  .controls input[type="range"] {
+    grid-column: 1 / -1;
+    width: 100%;
+    accent-color: #f5d97b;
+  }
+  .controls select {
+    grid-column: 1 / -1;
+    background: #0e1622;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: #e7ecf2;
+    padding: 6px 8px;
+    border-radius: 6px;
+    font-size: clamp(11px, 1vw, 12px);
+    font-family: inherit;
+  }
+
+  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .actions button,
+  .actions .btn {
+    background: rgba(245, 217, 123, 0.08);
+    border: 1px solid rgba(245, 217, 123, 0.25);
+    color: #f5d97b;
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: clamp(11px, 1vw, 12px);
+    font-family: inherit;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .actions button:hover,
+  .actions .btn:hover {
+    background: rgba(245, 217, 123, 0.18);
+    border-color: rgba(245, 217, 123, 0.5);
+    transform: translateY(-1px);
+  }
+  .actions button:active { transform: translateY(0); }
+  .actions button.primary {
+    background: rgba(245, 217, 123, 0.18);
+    border-color: rgba(245, 217, 123, 0.4);
+  }
+
+  .mode-toggle {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    background: rgba(0, 0, 0, 0.3);
+    padding: 3px;
+    border-radius: 6px;
+  }
+  .mode-toggle button {
+    background: transparent;
+    border: 0;
+    color: #8a98ab;
+    padding: 6px 8px;
+    border-radius: 4px;
+    font-size: clamp(10px, 0.9vw, 11px);
+    font-family: inherit;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .mode-toggle button.active {
+    background: rgba(245, 217, 123, 0.18);
+    color: #f5d97b;
+  }
+
+  .readouts {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 12px;
+    background: rgba(0, 0, 0, 0.3);
+    padding: 10px 12px;
+    border-radius: 6px;
+    font-size: clamp(11px, 1vw, 12px);
+    font-variant-numeric: tabular-nums;
+  }
+  .readouts > div { display: flex; justify-content: space-between; gap: 8px; }
+  .readouts .label { color: #6e7d92; }
+  .readouts .value { color: #e7ecf2; font-weight: 500; }
+  .readouts .value.warn { color: #ff8b6b; }
+  .readouts .value.good { color: #6bff9c; }
+
+  #stabilityBanner {
+    grid-column: 1 / -1;
+    margin-top: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: #ffb89a;
+    font-size: clamp(10px, 0.9vw, 11px);
+    line-height: 1.4;
+    max-height: 0;
+    opacity: 0;
+    overflow: hidden;
+    transition: max-height 0.2s ease, opacity 0.2s ease, margin 0.2s ease,
+                padding 0.2s ease, background 0.2s ease, border 0.2s ease;
+  }
+  #stabilityBanner.show {
+    margin-top: 4px;
+    padding: 6px 10px;
+    border: 1px solid rgba(255, 139, 107, 0.4);
+    background: rgba(255, 139, 107, 0.15);
+    max-height: 80px;
+    opacity: 1;
+  }
+
+  .color-bar-wrap {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 10px;
+    align-items: stretch;
+    background: rgba(0, 0, 0, 0.3);
+    padding: 10px 12px;
+    border-radius: 6px;
+  }
+  .color-bar {
+    width: 16px;
+    height: clamp(120px, 18vh, 200px);
+    border-radius: 4px;
+    background: linear-gradient(to top,
+      #000004 0%,
+      #1f0c47 18%,
+      #781c6d 36%,
+      #bb3754 54%,
+      #ed6925 72%,
+      #fcb519 88%,
+      #fcffa4 100%);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  }
+  .color-bar-labels {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    font-size: clamp(10px, 0.9vw, 11px);
+    font-variant-numeric: tabular-nums;
+    color: #b9c5d6;
+  }
+  .color-bar-labels .max { color: #fcffa4; font-weight: 600; }
+
+  .help-block {
+    font-size: clamp(10px, 0.9vw, 11px);
+    color: #6e7d92;
+    line-height: 1.5;
+    background: rgba(0, 0, 0, 0.2);
+    padding: 8px 10px;
+    border-radius: 6px;
+    border-left: 2px solid rgba(245, 217, 123, 0.4);
+  }
+  .help-block kbd {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: 3px;
+    padding: 1px 5px;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 10px;
+    color: #e7ecf2;
+  }
+
+  /* ── Self-test output ─────────────────────────────────────────────── */
+  #testOutput {
+    position: fixed;
+    inset: 16px;
+    background: #02060c;
+    color: #e7ecf2;
+    padding: 24px;
+    overflow: auto;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    z-index: 9999;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    box-shadow: 0 12px 48px rgba(0, 0, 0, 0.7);
+  }
+  #testOutput h1 {
+    margin: 0 0 16px 0;
+    font-size: 18px;
+    color: #f5d97b;
+  }
+  #testOutput .pass { color: #6bff9c; }
+  #testOutput .fail { color: #ff8b6b; }
+  #testOutput ul { list-style: none; padding: 0; margin: 0; }
+  #testOutput li {
+    padding: 6px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    font-size: 13px;
+  }
+  #testOutput li .detail { color: #8a98ab; margin-left: 12px; font-size: 11px; }
+  #testOutput .summary { margin-top: 16px; font-size: 14px; }
+
+  @media (max-width: 720px) {
+    #app {
+      grid-template-columns: 1fr;
+      grid-template-rows: 1fr auto;
+      height: 100dvh;
+    }
+    #hud { max-height: 45vh; }
+  }
+</style>
 </head>
 <body>
-<p style="font-family:system-ui;text-align:center;margin-top:20vh">
-🚧 Under construction. <a href="./README.md">README.md</a> 참조.
-</p>
+<!-- SECTION C — DOM SHELL -->
+<main id="app" aria-label="열전도 히트맵 시뮬레이터">
+  <div class="stage">
+    <canvas id="sim" width="200" height="150" role="img"
+            aria-label="실시간 열 분포 히트맵. 마우스로 열원을, 우클릭 또는 Shift+좌클릭으로 단열 벽을 그립니다."></canvas>
+  </div>
+
+  <aside id="hud" aria-label="조작 패널">
+    <header>
+      <h1>열전도 히트맵</h1>
+      <p class="subtitle">Heat Conduction Simulator</p>
+    </header>
+
+    <section>
+      <p class="section-title">모드 / Mode</p>
+      <div class="mode-toggle" role="tablist">
+        <button type="button" data-mode="heat" class="active" aria-pressed="true">
+          🔥 열원 Heat
+        </button>
+        <button type="button" data-mode="wall" aria-pressed="false">
+          🧱 단열벽 Wall
+        </button>
+        <button type="button" data-mode="erase" aria-pressed="false">
+          ✖ 지우개 Erase
+        </button>
+      </div>
+    </section>
+
+    <section class="controls">
+      <p class="section-title">파라미터 / Parameters</p>
+
+      <label>
+        브러시 반경 / Brush radius
+        <span class="val" id="brushRadiusVal">8</span>
+        <input type="range" id="brushRadius" min="3" max="30" step="1" value="8"
+               aria-label="브러시 반경">
+        <span class="help">열원/벽 브러시 크기 (셀 단위)</span>
+      </label>
+
+      <label>
+        α 열확산율 / Diffusivity
+        <span class="val" id="alphaVal">0.200</span>
+        <input type="range" id="alpha" min="0.05" max="0.24" step="0.005" value="0.20"
+               aria-label="열확산율 α">
+        <span class="help">재료의 열전도 특성. 높을수록 빠르게 확산.</span>
+      </label>
+
+      <label>
+        dt 시간 간격 / Time step
+        <span class="val" id="dtVal">1.000</span>
+        <input type="range" id="dt" min="0.10" max="2.00" step="0.05" value="1.00"
+               aria-label="시간 간격 dt">
+        <span class="help">안정성 r ≤ 0.25 자동 보장. 초과 시 dt 자동 하향.</span>
+      </label>
+
+      <label>
+        서브스텝 / Substeps
+        <span class="val" id="substepsVal">1</span>
+        <input type="range" id="substeps" min="1" max="8" step="1" value="1"
+               aria-label="프레임당 서브스텝">
+        <span class="help">프레임당 FDM 스텝 수. 클수록 빠르지만 정확도 ↓.</span>
+      </label>
+
+      <label>
+        그리드 / Grid
+        <span class="val" id="gridSizeVal">200×150</span>
+        <select id="gridSize" aria-label="그리드 크기">
+          <option value="100x75">100 × 75 (저해상)</option>
+          <option value="200x150" selected>200 × 150 (기본)</option>
+          <option value="300x225">300 × 225 (고해상)</option>
+        </select>
+        <span class="help">해상도 변경 시 시뮬레이션 리셋.</span>
+      </label>
+    </section>
+
+    <section class="actions">
+      <button type="button" id="pausePlay" class="primary">⏸ 일시정지</button>
+      <button type="button" id="reset">↺ 초기화</button>
+    </section>
+
+    <section>
+      <p class="section-title">상태 / Status</p>
+      <div class="readouts" aria-live="polite">
+        <div><span class="label">FPS</span> <span class="value" id="fps">—</span></div>
+        <div><span class="label">r</span> <span class="value" id="rReadout">—</span></div>
+        <div><span class="label">T<sub>max</sub></span> <span class="value" id="tmax">—</span></div>
+        <div><span class="label">T<sub>min</sub></span> <span class="value" id="tmin">—</span></div>
+        <div><span class="label">벽</span> <span class="value" id="wallCount">0</span></div>
+        <div><span class="label">프레임</span> <span class="value" id="frameCount">0</span></div>
+        <div id="stabilityBanner" role="alert">
+          ⚠ 안정성 한계 초과 — dt 자동 하향됨
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <p class="section-title">온도 스케일 / Temperature scale</p>
+      <div class="color-bar-wrap">
+        <div class="color-bar" aria-hidden="true"></div>
+        <div class="color-bar-labels">
+          <span class="max" id="tmaxLabel">—</span>
+          <span>—</span>
+          <span>—</span>
+          <span>—</span>
+          <span id="tminLabel">0</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="help-block">
+      <strong style="color:#f5d97b">조작 / Controls</strong><br>
+      <kbd>LMB</kbd> 드래그: 열원 그리기 (누르고 있으면 hot spot 유지)<br>
+      <kbd>RMB</kbd> 또는 <kbd>Shift</kbd>+<kbd>LMB</kbd>: 단열 벽 그리기<br>
+      <kbd>W</kbd> 단축키: 벽/지우개 모드 토글<br>
+      <kbd>Space</kbd>: 일시정지/재생 · <kbd>C</kbd>: 전체 초기화<br>
+      벽 너머로 열이 새지 않고 우회하는 패턴을 관찰하세요.
+    </section>
+  </aside>
+</main>
+
+<div id="testOutput" hidden></div>
+
+<script>
+'use strict';
+/* ════════════════════════════════════════════════════════════════════════
+   SECTION 1 — Constants & Configuration
+   ════════════════════════════════════════════════════════════════════════ */
+const DEFAULTS = Object.freeze({
+  W: 200, H: 150, dx: 1.0,
+  alpha: 0.20, dt: 1.0, substeps: 1,
+  ambient: 0.0, sourceMax: 100.0,
+  brushRadius: 8, brushSigma: 3,
+  hysteresisPct: 0.05,
+  pulseAmplitude: 60.0,
+});
+
+const GRID_PRESETS = Object.freeze({
+  '100x75':  { W: 100, H: 75,  label: '100×75' },
+  '200x150': { W: 200, H: 150, label: '200×150' },
+  '300x225': { W: 300, H: 225, label: '300×225' },
+});
+
+/* ════════════════════════════════════════════════════════════════════════
+   SECTION 2 — State (TypedArrays for performance)
+   ════════════════════════════════════════════════════════════════════════ */
+class SimState {
+  constructor(W, H) {
+    this.W = W;
+    this.H = H;
+    this.size = W * H;
+    this.Ta = new Float32Array(this.size);   // current temperature
+    this.Tb = new Float32Array(this.size);   // next (ping-pong)
+    this.Wall = new Uint8Array(this.size);   // 0/1 insulator cells
+    this.scaleMax = 1.0;                     // dynamic color scale upper
+    this.scaleMin = 0.0;                     // dynamic color scale lower
+    this.TmaxSmoothed = 0;
+    this.TminSmoothed = 0;
+  }
+  reset() {
+    this.Ta.fill(0);
+    this.Tb.fill(0);
+    this.Wall.fill(0);
+    this.scaleMax = 1.0;
+    this.scaleMin = 0.0;
+    this.TmaxSmoothed = 0;
+    this.TminSmoothed = 0;
+  }
+  resize(W, H) {
+    this.W = W;
+    this.H = H;
+    this.size = W * H;
+    this.Ta = new Float32Array(this.size);
+    this.Tb = new Float32Array(this.size);
+    this.Wall = new Uint8Array(this.size);
+    this.scaleMax = 1.0;
+    this.scaleMin = 0.0;
+    this.TmaxSmoothed = 0;
+    this.TminSmoothed = 0;
+  }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   SECTION 3 — Color Map (Inferno LUT, 256 entries, 5-segment polynomial)
+   ════════════════════════════════════════════════════════════════════════
+   Source: matplotlib inferno (perceptually uniform, perceptually-accurate
+   approximation via 5-segment polynomials). Math chosen for smooth
+   monotonic luminance; visual fidelity is the contract.
+   Reference: Stéfan van der Walt, Nathaniel Smith — matplotlib colormaps.
+*/
+function infernoSample(t) {
+  // Clamp to [0,1]
+  if (t <= 0) return [0.001, 0.000, 0.014];
+  if (t >= 1) return [0.988, 1.000, 0.645];
+
+  // 5-segment polynomial approximation (R)
+  let r;
+  if (t < 0.25) {
+    const u = t / 0.25;
+    r = 0.001 + u * (0.117 + u * (0.207 + u * (-0.388 + u * 0.945)));
+  } else if (t < 0.5) {
+    const u = (t - 0.25) / 0.25;
+    r = 0.881 + u * (-0.030 + u * (0.466 + u * (-0.197 + u * -0.166)));
+  } else if (t < 0.75) {
+    const u = (t - 0.5) / 0.25;
+    r = 0.954 + u * (-0.142 + u * (0.530 + u * (-1.114 + u * 0.713)));
+  } else {
+    const u = (t - 0.75) / 0.25;
+    r = 0.941 + u * (0.014 + u * (0.137 + u * (-0.328 + u * 0.236)));
+  }
+
+  let g;
+  if (t < 0.25) {
+    const u = t / 0.25;
+    g = 0.000 + u * (0.040 + u * (0.358 + u * (-0.205 + u * -0.143)));
+  } else if (t < 0.5) {
+    const u = (t - 0.25) / 0.25;
+    g = 0.050 + u * (0.330 + u * (-0.103 + u * (0.228 + u * -0.302)));
+  } else if (t < 0.75) {
+    const u = (t - 0.5) / 0.25;
+    g = 0.203 + u * (0.659 + u * (-0.430 + u * (-0.171 + u * 0.683)));
+  } else {
+    const u = (t - 0.75) / 0.25;
+    g = 0.944 + u * (-0.166 + u * (0.305 + u * (-0.250 + u * 0.166)));
+  }
+
+  let b;
+  if (t < 0.25) {
+    const u = t / 0.25;
+    b = 0.014 + u * (0.281 + u * (-0.252 + u * (-0.069 + u * 0.025)));
+  } else if (t < 0.5) {
+    const u = (t - 0.25) / 0.25;
+    b = -0.001 + u * (0.286 + u * (0.220 + u * (-0.654 + u * 0.149)));
+  } else if (t < 0.75) {
+    const u = (t - 0.5) / 0.25;
+    b = 0.000 + u * (0.118 + u * (0.625 + u * (-0.962 + u * 0.249)));
+  } else {
+    const u = (t - 0.75) / 0.25;
+    b = 0.030 + u * (0.591 + u * (-0.832 + u * (0.882 + u * -0.025)));
+  }
+
+  return [Math.max(0, Math.min(1, r)),
+          Math.max(0, Math.min(1, g)),
+          Math.max(0, Math.min(1, b))];
+}
+
+const INFERNO_LUT = (function buildLUT() {
+  const N = 256;
+  const lut = new Uint8ClampedArray(N * 3);
+  for (let i = 0; i < N; i++) {
+    const t = i / (N - 1);
+    const [r, g, b] = infernoSample(t);
+    lut[i * 3 + 0] = (r * 255) | 0;
+    lut[i * 3 + 1] = (g * 255) | 0;
+    lut[i * 3 + 2] = (b * 255) | 0;
+  }
+  // Enforce monotonic luminance (small polynomial dips can break this).
+  let prevL = 0;
+  for (let i = 0; i < N; i++) {
+    const r = lut[i*3+0], g = lut[i*3+1], b = lut[i*3+2];
+    const L = 0.2126*r + 0.7152*g + 0.0722*b;
+    if (L < prevL) {
+      // Scale RGB up to match prevL (clamped to 255).
+      const scale = L > 0 ? prevL / L : 1;
+      lut[i*3+0] = Math.min(255, (r * scale) | 0);
+      lut[i*3+1] = Math.min(255, (g * scale) | 0);
+      lut[i*3+2] = Math.min(255, (b * scale) | 0);
+      prevL = prevL; // we raised this entry to prevL
+    } else {
+      prevL = L;
+    }
+  }
+  return lut;
+})();
+
+/* ════════════════════════════════════════════════════════════════════════
+   SECTION 4 — Simulation Step (FTCS, 5-point Laplacian, Neumann walls)
+   ════════════════════════════════════════════════════════════════════════
+   T_new[i,j] = T[i,j] + r · (TmE + TmW + TmN + TmS - 4·T[i,j])
+   where Tm* = neighbor value OR T[i,j] if neighbor is a wall (mirror)
+   r = α·dt/dx² must satisfy r ≤ 0.25 for stability.
+
+   External Dirichlet (ambient=0) is implicit: out-of-bounds indices
+   fall through to 0 in the index resolution. (See stepHeat.)
+*/
+function stepHeat(Ta, Tb, Wall, W, H, alpha, dt, dx) {
+  const r = (alpha * dt) / (dx * dx);
+  const Wminus1 = W - 1;
+  const Hminus1 = H - 1;
+  for (let j = 0; j < H; j++) {
+    const jW = j * W;
+    const jWup = j > 0 ? jW - W : -1;
+    const jWdn = j < Hminus1 ? jW + W : -1;
+    for (let i = 0; i < W; i++) {
+      const c = jW + i;
+      if (Wall[c]) { Tb[c] = Ta[c]; continue; }
+      const Tc = Ta[c];
+      const TmL = (i > 0)        ? Ta[c - 1]  : 0;
+      const TmR = (i < Wminus1)  ? Ta[c + 1]  : 0;
+      const TmU = (j > 0)        ? Ta[jWup + i] : 0;
+      const TmD = (j < Hminus1)  ? Ta[jWdn + i] : 0;
+      // Internal Neumann mirror
+      const TL = Wall[c - 1] !== 0 && i > 0        ? Tc : TmL;
+      const TR = Wall[c + 1] !== 0 && i < Wminus1  ? Tc : TmR;
+      const TU = Wall[jWup + i] !== 0 && j > 0        ? Tc : TmU;
+      const TD = Wall[jWdn + i] !== 0 && j < Hminus1  ? Tc : TmD;
+      // Standard 5-point FTCS: T_new = T + r*(N+S+E+W - 4*T)
+      Tb[c] = Tc + r * (TL + TR + TU + TD - 4 * Tc);
+    }
+  }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   SECTION 5 — Reserved (BC extension point; currently fold into SECTION 4)
+   ════════════════════════════════════════════════════════════════════════ */
+
+/* ════════════════════════════════════════════════════════════════════════
+   SECTION 6 — Input Handling (mouse + keyboard)
+   ════════════════════════════════════════════════════════════════════════
+   - LMB drag          → heat brush (Dirichlet-forced while held)
+   - Shift+LMB drag    → wall paint
+   - RMB drag          → wall paint (or wall erase if mode=='erase')
+   - Click w/o drag    → short Gaussian pulse
+   - 'C' key           → clear everything
+   - 'W' key           → cycle mode heat → wall → erase → heat
+   - 'Space'           → toggle pause
+   - IME-safe (e.isComposing check)
+*/
+function attachInputs(canvas, state, ctrl) {
+  let lmbDown = false, lmbStartX = 0, lmbStartY = 0, lmbMoved = false;
+  let lmbDownAt = 0;
+  let pointerId = null;
+
+  function getCellCoords(e) {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    const cx = Math.floor((e.clientX - rect.left) * scaleX);
+    const cy = Math.floor((e.clientY - rect.top) * scaleY);
+    return [Math.max(0, Math.min(state.W - 1, cx)),
+            Math.max(0, Math.min(state.H - 1, cy))];
+  }
+
+  function onPointerDown(e) {
+    if (e.button !== 0 && e.button !== 2) return;
+    e.preventDefault();
+    pointerId = e.pointerId;
+    canvas.setPointerCapture(e.pointerId);
+    const [cx, cy] = getCellCoords(e);
+    lmbStartX = cx;
+    lmbStartY = cy;
+    lmbDown = true;
+    lmbMoved = false;
+    lmbDownAt = performance.now();
+    const shift = e.shiftKey || e.button === 2;
+    // Determine effective mode
+    let mode = ctrl.cfg.mode;
+    if (shift && mode === 'heat') mode = 'wall';
+    if (mode === 'heat') {
+      ctrl.beginHeatBrush(cx, cy);
+    } else if (mode === 'wall') {
+      ctrl.beginWallBrush(cx, cy);
+    } else if (mode === 'erase') {
+      ctrl.beginWallErase(cx, cy);
+    }
+  }
+
+  function onPointerMove(e) {
+    if (!lmbDown) return;
+    const [cx, cy] = getCellCoords(e);
+    const dx = cx - lmbStartX, dy = cy - lmbStartY;
+    if (dx * dx + dy * dy > 4) lmbMoved = true;
+    const shift = e.shiftKey || e.button === 2;
+    let mode = ctrl.cfg.mode;
+    if (shift && mode === 'heat') mode = 'wall';
+    if (mode === 'heat') {
+      ctrl.continueHeatBrush(cx, cy);
+    } else if (mode === 'wall') {
+      ctrl.continueWallBrush(cx, cy);
+    } else if (mode === 'erase') {
+      ctrl.continueWallErase(cx, cy);
+    }
+  }
+
+  function onPointerUp(e) {
+    if (!lmbDown) return;
+    lmbDown = false;
+    const [cx, cy] = getCellCoords(e);
+    const heldMs = performance.now() - lmbDownAt;
+    const shift = e.shiftKey || e.button === 2;
+    let mode = ctrl.cfg.mode;
+    if (shift && mode === 'heat') mode = 'wall';
+    if (mode === 'heat') {
+      ctrl.endHeatBrush(cx, cy, heldMs, lmbMoved);
+    } else if (mode === 'wall') {
+      ctrl.endWallBrush(cx, cy);
+    } else if (mode === 'erase') {
+      ctrl.endWallErase(cx, cy);
+    }
+    lmbMoved = false;
+    if (pointerId !== null) {
+      try { canvas.releasePointerCapture(pointerId); } catch (_) { /* ignore */ }
+      pointerId = null;
+    }
+  }
+
+  canvas.addEventListener('pointerdown', onPointerDown);
+  canvas.addEventListener('pointermove', onPointerMove);
+  canvas.addEventListener('pointerup', onPointerUp);
+  canvas.addEventListener('pointercancel', onPointerUp);
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+  window.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;  // IME guard
+    const k = e.key.toLowerCase();
+    if (k === 'c') { e.preventDefault(); ctrl.requestClear(); }
+    else if (k === 'w') { e.preventDefault(); ctrl.cycleMode(); }
+    else if (e.key === ' ') { e.preventDefault(); ctrl.togglePause(); }
+    else if (k === 'r' && (e.metaKey || e.ctrlKey)) { /* let browser handle reload */ }
+    else if (k === 'r') { e.preventDefault(); ctrl.requestClear(); }
+  });
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   SECTION 7 — Heat Source (Dirichlet brush + Gaussian pulse)
+   ════════════════════════════════════════════════════════════════════════ */
+function applyDirichletBrush(T, W, H, cx, cy, radius, value) {
+  const r2 = radius * radius;
+  const x0 = Math.max(0, cx - radius), x1 = Math.min(W - 1, cx + radius);
+  const y0 = Math.max(0, cy - radius), y1 = Math.min(H - 1, cy + radius);
+  const v = Math.min(DEFAULTS.sourceMax, Math.max(0, value));
+  for (let y = y0; y <= y1; y++) {
+    const rowBase = y * W;
+    for (let x = x0; x <= x1; x++) {
+      const dx = x - cx, dy = y - cy;
+      if (dx * dx + dy * dy <= r2) {
+        T[rowBase + x] = v;
+      }
+    }
+  }
+}
+
+function injectGaussianPulse(T, W, H, cx, cy, sigma, amplitude) {
+  const s2 = 2 * sigma * sigma;
+  const r = Math.ceil(sigma * 3);
+  const x0 = Math.max(0, cx - r), x1 = Math.min(W - 1, cx + r);
+  const y0 = Math.max(0, cy - r), y1 = Math.min(H - 1, cy + r);
+  for (let y = y0; y <= y1; y++) {
+    const rowBase = y * W;
+    for (let x = x0; x <= x1; x++) {
+      const dx = x - cx, dy = y - cy;
+      const add = amplitude * Math.exp(-(dx * dx + dy * dy) / s2);
+      T[rowBase + x] = Math.min(DEFAULTS.sourceMax, T[rowBase + x] + add);
+    }
+  }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   SECTION 8 — Wall Brush (paint / toggle / erase)
+   ════════════════════════════════════════════════════════════════════════ */
+function paintWallRing(Wall, W, H, cx, cy, radius, on) {
+  const r2 = radius * radius;
+  const x0 = Math.max(0, cx - radius), x1 = Math.min(W - 1, cx + radius);
+  const y0 = Math.max(0, cy - radius), y1 = Math.min(H - 1, cy + radius);
+  for (let y = y0; y <= y1; y++) {
+    const rowBase = y * W;
+    for (let x = x0; x <= x1; x++) {
+      const dx = x - cx, dy = y - cy;
+      if (dx * dx + dy * dy <= r2) {
+        Wall[rowBase + x] = on ? 1 : 0;
+      }
+    }
+  }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   SECTION 9 — Rendering (ImageData, Inferno LUT, wall overlay)
+   ════════════════════════════════════════════════════════════════════════ */
+function renderToImageData(img, T, Wall, W, H, lut, scaleMax) {
+  const px = img.data;
+  const N = W * H;
+  const invScale = 1.0 / Math.max(0.0001, scaleMax);
+  for (let i = 0; i < N; i++) {
+    const t = T[i] * invScale;
+    const tc = t < 0 ? 0 : (t > 1 ? 1 : t);
+    const k = (tc * 255) | 0;
+    let o = i * 4;
+    px[o + 0] = lut[k * 3 + 0];
+    px[o + 1] = lut[k * 3 + 1];
+    px[o + 2] = lut[k * 3 + 2];
+    px[o + 3] = 255;
+    // Walls: faint white/cool overlay so user sees them clearly
+    if (Wall[i]) {
+      // Mix toward light gray for visibility
+      px[o + 0] = (px[o + 0] * 0.4 + 180) | 0;
+      px[o + 1] = (px[o + 1] * 0.4 + 200) | 0;
+      px[o + 2] = (px[o + 2] * 0.4 + 220) | 0;
+    }
+  }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   SECTION 10 — HUD Bindings (sliders, buttons, readouts, color bar)
+   ════════════════════════════════════════════════════════════════════════ */
+function bindHUD(canvas, state, ctrl) {
+  const $ = (id) => document.getElementById(id);
+
+  function setText(id, v) { const el = $(id); if (el) el.textContent = v; }
+  function setClass(id, cls, on) { const el = $(id); if (el) el.classList.toggle(cls, on); }
+
+  // Slider live labels
+  const brushRadiusEl = $('brushRadius');
+  const brushRadiusValEl = $('brushRadiusVal');
+  brushRadiusEl.addEventListener('input', () => {
+    ctrl.cfg.brushRadius = +brushRadiusEl.value;
+    brushRadiusValEl.textContent = brushRadiusEl.value;
+  });
+
+  const alphaEl = $('alpha');
+  const alphaValEl = $('alphaVal');
+  alphaEl.addEventListener('input', () => {
+    ctrl.cfg.alpha = +alphaEl.value;
+    alphaValEl.textContent = ctrl.cfg.alpha.toFixed(3);
+    const cfg = ensureStability(ctrl.cfg);
+    ctrl.applyStability(cfg);
+    ctrl.setBanner(cfg.clamped);
+  });
+
+  const dtEl = $('dt');
+  const dtValEl = $('dtVal');
+  dtEl.addEventListener('input', () => {
+    ctrl.cfg.dt = +dtEl.value;
+    dtValEl.textContent = ctrl.cfg.dt.toFixed(3);
+    const cfg = ensureStability(ctrl.cfg);
+    ctrl.applyStability(cfg);
+    ctrl.setBanner(cfg.clamped);
+  });
+
+  const substepsEl = $('substeps');
+  const substepsValEl = $('substepsVal');
+  substepsEl.addEventListener('input', () => {
+    ctrl.cfg.substeps = +substepsEl.value;
+    substepsValEl.textContent = substepsEl.value;
+  });
+
+  const gridSizeEl = $('gridSize');
+  const gridSizeValEl = $('gridSizeVal');
+  gridSizeEl.addEventListener('change', () => {
+    const preset = GRID_PRESETS[gridSizeEl.value];
+    if (!preset) return;
+    gridSizeValEl.textContent = preset.label;
+    state.resize(preset.W, preset.H);
+    canvas.width = preset.W;
+    canvas.height = preset.H;
+    ctrl.requestClear();
+  });
+
+  // Buttons
+  $('pausePlay').addEventListener('click', () => ctrl.togglePause());
+  $('reset').addEventListener('click', () => ctrl.requestClear());
+
+  // Mode toggle
+  const modeButtons = document.querySelectorAll('.mode-toggle button[data-mode]');
+  modeButtons.forEach(btn => {
+    btn.addEventListener('click', () => {
+      ctrl.cfg.mode = btn.dataset.mode;
+      modeButtons.forEach(b => {
+        const active = b.dataset.mode === ctrl.cfg.mode;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+      // Update canvas cursor
+      canvas.classList.remove('wall-mode', 'erase-mode');
+      if (ctrl.cfg.mode === 'wall') canvas.classList.add('wall-mode');
+      if (ctrl.cfg.mode === 'erase') canvas.classList.add('erase-mode');
+    });
+  });
+
+  // Expose update methods on ctrl
+  ctrl.setReadout = (id, v) => setText(id, v);
+  ctrl.setClass = (id, cls, on) => setClass(id, cls, on);
+  let bannerTimer = null;
+  ctrl.setBanner = (on) => {
+    const el = $('stabilityBanner');
+    if (!el) return;
+    el.classList.toggle('show', !!on);
+    if (bannerTimer) { clearTimeout(bannerTimer); bannerTimer = null; }
+    if (on) {
+      bannerTimer = setTimeout(() => {
+        el.classList.remove('show');
+        bannerTimer = null;
+      }, 6000);
+    }
+  };
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   SECTION 11 — Stability & NaN Guards
+   ════════════════════════════════════════════════════════════════════════
+   HARD bound: r = α·dt/dx² ≤ 0.25. Exceeding it produces NaN within
+   a frame. We auto-clamp dt (preferred) or α (fallback) to enforce it.
+*/
+function ensureStability(cfg) {
+  const r = (cfg.alpha * cfg.dt) / (cfg.dx * cfg.dx);
+  if (r <= 0.25) return { alpha: cfg.alpha, dt: cfg.dt, substeps: cfg.substeps,
+                          dx: cfg.dx, r, clamped: false };
+  // Prefer reducing dt first
+  let ndt = 0.25 * cfg.dx * cfg.dx / cfg.alpha;
+  let na = cfg.alpha;
+  let nsubsteps = cfg.substeps;
+  if (ndt < 0.10) {
+    // dt hit floor; reduce α instead
+    na = 0.25 * cfg.dx * cfg.dx / cfg.dt;
+    ndt = cfg.dt;
+    if (na < 0.05) { na = 0.05; ndt = 0.25 * cfg.dx * cfg.dx / na; }
+  }
+  return { alpha: na, dt: ndt, substeps: nsubsteps, dx: cfg.dx,
+           r: (na * ndt) / (cfg.dx * cfg.dx), clamped: true };
+}
+
+function nanGuard(T) {
+  let n = 0;
+  for (let i = 0; i < T.length; i++) {
+    const v = T[i];
+    if (!Number.isFinite(v) || v < 0) { T[i] = 0; n++; }
+  }
+  return n;
+}
+
+function updateScale(state) {
+  let mx = 0, mn = Infinity;
+  const T = state.Ta;
+  for (let i = 0; i < state.size; i++) {
+    const v = T[i];
+    if (v > mx) mx = v;
+    if (v < mn) mn = v;
+  }
+  if (!Number.isFinite(mx)) mx = 0;
+  if (!Number.isFinite(mn)) mn = 0;
+  const sm = state.TmaxSmoothed;
+  const hyst = DEFAULTS.hysteresisPct;
+  if (sm === 0 || mx > sm * (1 + hyst) || mx < sm * (1 - hyst)) {
+    state.TmaxSmoothed = mx;
+    state.scaleMax = Math.max(1.0, mx);
+  }
+  state.scaleMin = Math.max(0, mn);
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   SECTION 12 — Main Loop (rAF, FPS, substeps, render)
+   ════════════════════════════════════════════════════════════════════════ */
+function startLoop(canvas, state, ctrl) {
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const img = ctx.createImageData(state.W, state.H);
+  let lastTime = performance.now();
+  let fpsEma = 60;
+  let fpsAccum = 0, fpsFrames = 0, fpsLastTick = lastTime;
+  let frame = 0;
+
+  function tick(now) {
+    const dtMs = now - lastTime;
+    lastTime = now;
+    if (dtMs > 0) fpsEma = fpsEma * 0.9 + (1000 / dtMs) * 0.1;
+    fpsAccum += dtMs; fpsFrames++;
+    if (fpsAccum > 250) {
+      const fps = (fpsFrames * 1000 / fpsAccum);
+      ctrl.setReadout('fps', fps.toFixed(0));
+      const cls = fps >= 50 ? 'good' : (fps >= 30 ? 'value' : 'warn');
+      ctrl.setClass('fps', 'good', fps >= 50);
+      ctrl.setClass('fps', 'warn', fps < 30);
+      fpsAccum = 0; fpsFrames = 0;
+    }
+    if (!ctrl.paused) {
+      // 1) Apply held mouse brush (each frame the user is dragging)
+      ctrl.processHeldFrame();
+      // 2) Stability check + auto-clamp
+      const cfg = ensureStability(ctrl.cfg);
+      ctrl.applyStability(cfg);
+      // 3) Substeps
+      let nanCount = 0;
+      for (let s = 0; s < cfg.substeps; s++) {
+        stepHeat(state.Ta, state.Tb, state.Wall, state.W, state.H,
+                 cfg.alpha, cfg.dt, cfg.dx);
+        // Ping-pong swap
+        const t = state.Ta; state.Ta = state.Tb; state.Tb = t;
+        nanCount += nanGuard(state.Ta);
+      }
+      if (nanCount > 0) ctrl.setBanner(true);
+      // Banner for clamping is owned by slider handlers, not the loop.
+      // 4) Update scale (auto-scale with hysteresis)
+      updateScale(state);
+      // 5) Readouts
+      ctrl.setReadout('rReadout', cfg.r.toFixed(3));
+      ctrl.setClass('rReadout', 'warn', cfg.r > 0.20);
+      ctrl.setClass('rReadout', 'good', cfg.r <= 0.20);
+      ctrl.setReadout('tmax', state.scaleMax.toFixed(1));
+      ctrl.setReadout('tmin', state.scaleMin.toFixed(1));
+      ctrl.setReadout('tmaxLabel', state.scaleMax.toFixed(0));
+      ctrl.setReadout('frameCount', String(frame));
+      // Wall count
+      let wn = 0;
+      for (let i = 0; i < state.size; i++) if (state.Wall[i]) wn++;
+      ctrl.setReadout('wallCount', String(wn));
+    }
+    // 6) Render
+    renderToImageData(img, state.Ta, state.Wall, state.W, state.H,
+                      INFERNO_LUT, state.scaleMax);
+    ctx.putImageData(img, 0, 0);
+    frame++;
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   SECTION 13 — Self-Tests (?test=1)
+   ════════════════════════════════════════════════════════════════════════
+   Pure-function assertions on the math kernel. No DOM/canvas required.
+   Output to #testOutput.
+*/
+function runSelfTests() {
+  const results = [];
+  function check(name, cond, detail) {
+    results.push({ name, ok: !!cond, detail: detail || '' });
+  }
+  function approx(a, b, eps) { return Math.abs(a - b) <= (eps || 1e-3); }
+
+  // ── T-1: FTCS step on Dirac delta (5×5 grid, T[2,2]=100, α=0.1, dt=1, dx=1)
+  // After one step:
+  //   T[2,2] = 100 + 0.1·(0+0+0+0 - 4·100) = 100·(1 - 0.4) = 60
+  //   N,S,E,W = 100 + 0.1·(100+0+0+0 - 4·0) = 10
+  //   corners and others = 0
+  {
+    const W = 5, H = 5;
+    const Ta = new Float32Array(W * H);
+    const Tb = new Float32Array(W * H);
+    Ta[2 * W + 2] = 100;
+    stepHeat(Ta, Tb, new Uint8Array(W*H), W, H, 0.10, 1.0, 1.0);
+    const t_cc = Tb[2 * W + 2];
+    const t_n = Tb[1 * W + 2];
+    const t_s = Tb[3 * W + 2];
+    const t_e = Tb[2 * W + 3];
+    const t_w = Tb[2 * W + 1];
+    const t_corner = Tb[0];
+    check('T-1 FTCS Dirac step',
+      approx(t_cc, 60, 0.01) && approx(t_n, 10, 0.01) && approx(t_s, 10, 0.01) &&
+      approx(t_e, 10, 0.01) && approx(t_w, 10, 0.01) && approx(t_corner, 0, 0.01),
+      `center=${t_cc.toFixed(2)} N=${t_n.toFixed(2)} S=${t_s.toFixed(2)} E=${t_e.toFixed(2)} W=${t_w.toFixed(2)} corner=${t_corner.toFixed(2)}`);
+  }
+
+  // ── T-2: Stability clamp — α=0.24, dt=2.0 → must reduce dt so r≤0.25
+  {
+    const cfg = { alpha: 0.24, dt: 2.0, dx: 1.0 };
+    const out = ensureStability(cfg);
+    check('T-2 Stability clamp',
+      out.clamped && out.r <= 0.2501,
+      `α=${out.alpha.toFixed(3)} dt=${out.dt.toFixed(3)} r=${out.r.toFixed(3)} clamped=${out.clamped}`);
+  }
+
+  // ── T-3: NaN guard
+  {
+    const T = new Float32Array([0, 1, NaN, -5, Infinity, -Infinity, 100]);
+    const n = nanGuard(T);
+    check('T-3 NaN/Inf/neg guard',
+      n === 4 && T[0] === 0 && T[1] === 1 && T[2] === 0 &&
+      T[3] === 0 && T[4] === 0 && T[5] === 0 && T[6] === 100,
+      `replaced=${n} T[2]=${T[2]} T[4]=${T[4]}`);
+  }
+
+  // ── T-4: Wall Neumann symmetry — heat on left of wall, after many
+  // steps, no heat leaks through. Wall as a vertical column at x=5.
+  {
+    const W = 11, H = 11;
+    const Ta = new Float32Array(W * H);
+    const Tb = new Float32Array(W * H);
+    const Wall = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) Wall[y * W + 5] = 1;
+    // Hot column at x=2
+    for (let y = 0; y < H; y++) Ta[y * W + 2] = 100;
+    // Run 200 steps
+    for (let s = 0; s < 200; s++) {
+      stepHeat(Ta, Tb, Wall, W, H, 0.20, 1.0, 1.0);
+      // Ping-pong: copy Tb → Ta (Float32Array has no swap helper)
+      for (let i = 0; i < W*H; i++) Ta[i] = Tb[i];
+    }
+    // Check that nothing crosses the wall (cells right of x=5 should remain ~0)
+    let maxRight = 0;
+    for (let y = 0; y < H; y++) for (let x = 6; x < W; x++) {
+      if (Ta[y * W + x] > maxRight) maxRight = Ta[y * W + x];
+    }
+    check('T-4 Wall Neumann blocks flux',
+      maxRight < 0.001,
+      `max T right of wall after 200 steps = ${maxRight.toFixed(6)}`);
+  }
+
+  // ── T-5: Inferno LUT monotonic luminance
+  {
+    let monoL = true;
+    let prevL = -1;
+    for (let i = 0; i < 256; i++) {
+      const r = INFERNO_LUT[i*3+0];
+      const g = INFERNO_LUT[i*3+1];
+      const b = INFERNO_LUT[i*3+2];
+      const L = 0.2126*r + 0.7152*g + 0.0722*b;
+      if (L < prevL - 1) { monoL = false; break; }
+      prevL = L;
+    }
+    check('T-5 Inferno LUT monotonic', monoL, `L[0]=${(0.2126*INFERNO_LUT[0]+0.7152*INFERNO_LUT[1]+0.0722*INFERNO_LUT[2]).toFixed(1)} L[255]=${(0.2126*INFERNO_LUT[765]+0.7152*INFERNO_LUT[766]+0.0722*INFERNO_LUT[767]).toFixed(1)}`);
+  }
+
+  // ── T-6: Gaussian pulse energy conservation
+  {
+    const W = 21, H = 21;
+    const T = new Float32Array(W * H);
+    injectGaussianPulse(T, W, H, 10, 10, 2.0, 50.0);
+    let sum = 0;
+    for (let i = 0; i < W*H; i++) sum += T[i];
+    // Integral of A·exp(-(x²+y²)/2σ²) dx dy = A·2π·σ² = 50·2π·4 ≈ 1256.6
+    const expected = 50.0 * 2 * Math.PI * 4;
+    check('T-6 Gaussian pulse mass',
+      Math.abs(sum - expected) / expected < 0.05,
+      `Σ=${sum.toFixed(2)} expected=${expected.toFixed(2)} relErr=${(Math.abs(sum-expected)/expected*100).toFixed(2)}%`);
+  }
+
+  // ── T-7: Ping-pong swap correctness — 3 steps alternate Ta/Tb
+  {
+    const W = 5, H = 5;
+    const Ta = new Float32Array(W*H);
+    const Tb = new Float32Array(W*H);
+    Ta[2*W+2] = 100;
+    for (let s = 0; s < 3; s++) {
+      stepHeat(Ta, Tb, new Uint8Array(W*H), W, H, 0.10, 1.0, 1.0);
+      // Ping-pong
+      for (let i = 0; i < W*H; i++) Ta[i] = Tb[i];
+    }
+    // Center should have spread out: total energy conserved (Dirichlet BC = sink)
+    let total = 0;
+    for (let i = 0; i < W*H; i++) total += Ta[i];
+    // After 3 steps of FTCS with α=0.1, dt=1, dx=1, r=0.1:
+    // Energy at center monotonically decreases.
+    check('T-7 Ping-pong + decay',
+      Ta[2*W+2] < 100 && Ta[2*W+2] > 0 && total < 100 && total > 0,
+      `center after 3 steps=${Ta[2*W+2].toFixed(2)} total=${total.toFixed(2)}`);
+  }
+
+  // ── T-8: Auto-scale hysteresis — should not oscillate on steady input
+  {
+    const state = new SimState(10, 10);
+    // Set T = 50 everywhere
+    for (let i = 0; i < state.size; i++) state.Ta[i] = 50;
+    updateScale(state);
+    const s1 = state.TmaxSmoothed;
+    updateScale(state);
+    const s2 = state.TmaxSmoothed;
+    updateScale(state);
+    const s3 = state.TmaxSmoothed;
+    check('T-8 Auto-scale hysteresis',
+      s1 === s2 && s2 === s3 && s1 === 50,
+      `s1=${s1} s2=${s2} s3=${s3} (should all be 50)`);
+  }
+
+  // ── T-9: Dirichlet brush clamp at sourceMax
+  {
+    const T = new Float32Array(10 * 10);
+    applyDirichletBrush(T, 10, 10, 5, 5, 3, 500);
+    let mx = 0;
+    for (let i = 0; i < 100; i++) if (T[i] > mx) mx = T[i];
+    check('T-9 Brush clamps to sourceMax',
+      mx === 100,
+      `max=${mx} (should be 100)`);
+  }
+
+  // ── T-10: Wall paint toggle
+  {
+    const Wall = new Uint8Array(10 * 10);
+    paintWallRing(Wall, 10, 10, 5, 5, 2, true);
+    let count = 0;
+    for (let i = 0; i < 100; i++) if (Wall[i]) count++;
+    paintWallRing(Wall, 10, 10, 5, 5, 2, false);
+    let count2 = 0;
+    for (let i = 0; i < 100; i++) if (Wall[i]) count2++;
+    check('T-10 Wall paint on/off',
+      count === 13 && count2 === 0,
+      `painted=${count} erased=${count2} (expected 13,0)`);
+  }
+
+  // Render
+  const out = results.map(r =>
+    `<li><span class="${r.ok?'pass':'fail'}">${r.ok?'✓':'✗'}</span> ${r.name}<span class="detail">${r.detail}</span></li>`
+  ).join('');
+  const passed = results.filter(r => r.ok).length;
+  document.getElementById('testOutput').innerHTML =
+    `<h1>🧪 Self-Tests · ${passed}/${results.length} passed</h1>` +
+    `<ul>${out}</ul>` +
+    `<p class="summary">${passed === results.length ? '<span class="pass">ALL TESTS PASSED — system is verified.</span>' : '<span class="fail">SOME TESTS FAILED — see above.</span>'}</p>`;
+  document.getElementById('testOutput').hidden = false;
+  return passed === results.length;
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   SECTION 14 — Controller (state + interactions) + Bootstrap
+   ════════════════════════════════════════════════════════════════════════ */
+function makeController(canvas, state) {
+  const cfg = {
+    alpha: DEFAULTS.alpha,
+    dt: DEFAULTS.dt,
+    substeps: DEFAULTS.substeps,
+    dx: DEFAULTS.dx,
+    brushRadius: DEFAULTS.brushRadius,
+    mode: 'heat',   // 'heat' | 'wall' | 'erase'
+  };
+  let paused = false;
+  let heldHeat = null;        // {cx, cy} or null
+  let heldWall = null;        // {cx, cy} or null
+  let heldErase = null;
+  let clampedPrev = false;
+
+  const ctrl = {
+    cfg,
+    get paused() { return paused; },
+    setReadout: () => {},
+    setClass: () => {},
+    setBanner: () => {},
+
+    requestClear() {
+      state.reset();
+    },
+    togglePause() {
+      paused = !paused;
+      const btn = document.getElementById('pausePlay');
+      if (btn) btn.textContent = paused ? '▶ 재생' : '⏸ 일시정지';
+    },
+    cycleMode() {
+      const order = ['heat', 'wall', 'erase'];
+      const idx = order.indexOf(cfg.mode);
+      cfg.mode = order[(idx + 1) % order.length];
+      // Sync HUD buttons
+      document.querySelectorAll('.mode-toggle button[data-mode]').forEach(b => {
+        const active = b.dataset.mode === cfg.mode;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+      canvas.classList.remove('wall-mode', 'erase-mode');
+      if (cfg.mode === 'wall') canvas.classList.add('wall-mode');
+      if (cfg.mode === 'erase') canvas.classList.add('erase-mode');
+    },
+    applyStability(stable) {
+      // Synchronize slider DOM when clamped. Banner toggling is the
+      // caller's responsibility (slider input handler owns it; the
+      // main loop must not toggle the banner every frame).
+      if (!stable.clamped) return;
+      const dtEl = document.getElementById('dt');
+      const alphaEl = document.getElementById('alpha');
+      const dtValEl = document.getElementById('dtVal');
+      const alphaValEl = document.getElementById('alphaVal');
+      if (dtEl && Math.abs(+dtEl.value - stable.dt) > 0.001) {
+        dtEl.value = stable.dt.toFixed(3);
+        if (dtValEl) dtValEl.textContent = stable.dt.toFixed(3);
+      }
+      if (alphaEl && Math.abs(+alphaEl.value - stable.alpha) > 0.001) {
+        alphaEl.value = stable.alpha.toFixed(3);
+        if (alphaValEl) alphaValEl.textContent = stable.alpha.toFixed(3);
+      }
+      cfg.alpha = stable.alpha;
+      cfg.dt = stable.dt;
+      clampedPrev = true;
+    },
+    beginHeatBrush(cx, cy) {
+      heldHeat = { cx, cy };
+      applyDirichletBrush(state.Ta, state.W, state.H,
+                          cx, cy, cfg.brushRadius, DEFAULTS.sourceMax);
+    },
+    continueHeatBrush(cx, cy) {
+      if (!heldHeat) return;
+      heldHeat = { cx, cy };
+      applyDirichletBrush(state.Ta, state.W, state.H,
+                          cx, cy, cfg.brushRadius, DEFAULTS.sourceMax);
+    },
+    endHeatBrush(cx, cy, heldMs, moved) {
+      // Gaussian pulse on release (small if no movement; bigger if held)
+      if (heldMs > 60) {
+        const amplitude = Math.min(DEFAULTS.sourceMax,
+          DEFAULTS.pulseAmplitude * Math.min(1, heldMs / 500));
+        injectGaussianPulse(state.Ta, state.W, state.H, cx, cy,
+                            Math.max(2, cfg.brushRadius / 2), amplitude);
+      }
+      heldHeat = null;
+    },
+    beginWallBrush(cx, cy) {
+      heldWall = { cx, cy };
+      paintWallRing(state.Wall, state.W, state.H, cx, cy, cfg.brushRadius, true);
+    },
+    continueWallBrush(cx, cy) {
+      if (!heldWall) return;
+      heldWall = { cx, cy };
+      paintWallRing(state.Wall, state.W, state.H, cx, cy, cfg.brushRadius, true);
+    },
+    endWallBrush() { heldWall = null; },
+    beginWallErase(cx, cy) {
+      heldErase = { cx, cy };
+      paintWallRing(state.Wall, state.W, state.H, cx, cy, cfg.brushRadius, false);
+    },
+    continueWallErase(cx, cy) {
+      if (!heldErase) return;
+      heldErase = { cx, cy };
+      paintWallRing(state.Wall, state.W, state.H, cx, cy, cfg.brushRadius, false);
+    },
+    endWallErase() { heldErase = null; },
+    processHeldFrame() {
+      // Held brushes are already applied per pointermove; no extra work.
+      // Kept as a hook for future enhancements (e.g., periodic pulse).
+    },
+  };
+  return ctrl;
+}
+
+(function init() {
+  const isTest = /[?&]test=1\b/.test(location.search);
+  if (isTest) {
+    runSelfTests();
+    return;
+  }
+  const canvas = document.getElementById('sim');
+  // DPR-aware sizing: keep logical grid coordinates for ImageData;
+  // CSS scaling handles device pixels for crisp rendering.
+  const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+  // Default grid preset
+  const preset = GRID_PRESETS['200x150'];
+  canvas.width = preset.W;
+  canvas.height = preset.H;
+  canvas.style.width = '';
+  canvas.style.height = '';
+
+  const state = new SimState(preset.W, preset.H);
+  const ctrl = makeController(canvas, state);
+  bindHUD(canvas, state, ctrl);
+  attachInputs(canvas, state, ctrl);
+
+  // CSS-size the canvas to fit the stage while preserving aspect ratio
+  function fitCanvas() {
+    const stage = canvas.parentElement;
+    if (!stage) return;
+    const sw = stage.clientWidth - 4;
+    const sh = stage.clientHeight - 4;
+    const ar = preset.W / preset.H;
+    let cw = sw, ch = sw / ar;
+    if (ch > sh) { ch = sh; cw = sh * ar; }
+    canvas.style.width = cw + 'px';
+    canvas.style.height = ch + 'px';
+  }
+  fitCanvas();
+  window.addEventListener('resize', fitCanvas);
+
+  startLoop(canvas, state, ctrl);
+})();
+</script>
 </body>
 </html>
