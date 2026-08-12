@@ -11,7 +11,7 @@
 
 ## 🔥 라이브 데모
 
-> **👉 [https://heat-conduction-heatmap.vercel.app/](https://heat-conduction-heatmap.vercel.app/)** — 브라우저에서 바로 실행 (FDM 60fps, Inferno 컬러맵)
+> **👉 [https://sigco3111.github.io/heat-conduction-heatmap/](https://sigco3111.github.io/heat-conduction-heatmap/)** — 브라우저에서 바로 실행 (FDM 60fps, Inferno 컬러맵)
 
 | | |
 |---|---|
