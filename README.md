@@ -15,7 +15,7 @@
 
 | | |
 |---|---|
-| ![Demo](https://img.shields.io/badge/Live-Demo-7C3AED?style=for-the-badge&logo=vercel&logoColor=white) | [![Repo](https://img.shields.io/badge/GitHub-sigco3111%2Fheat--conduction--heatmap-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/sigco3111/heat-conduction-heatmap) |
+| ![Demo](https://img.shields.io/badge/Live-Demo-222222?style=for-the-badge&logo=githubpages&logoColor=white) | [![Repo](https://img.shields.io/badge/GitHub-sigco3111%2Fheat--conduction--heatmap-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/sigco3111/heat-conduction-heatmap) |
 | ![Status](https://img.shields.io/badge/Status-Live-22C55E?style=flat-square) | ![Stack](https://img.shields.io/badge/Stack-Vanilla_JS-F7DF1E?style=flat-square&logo=javascript&logoColor=black) |
 | ![License](https://img.shields.io/badge/License-MIT-F1C40F?style=flat-square) | ![Deps](https://img.shields.io/badge/Dependencies-0-9CA3AF?style=flat-square) |
 
@@ -73,7 +73,7 @@ gradient for the heatmap. 모든 의존관계의 코드를 하나의 HTML에
 
 ## 🚀 실행 방법
 
-### 방법 1: 라이브 데모 (Vercel, 가장 간단)
+### 방법 1: 라이브 데모 (GitHub Pages, 가장 간단)
 위 "라이브 데모" 섹션의 URL을 브라우저에서 열기. 외부 의존성 0개라 즉시 실행됩니다.
 
 ### 방법 2: 브라우저로 직접 열기
@@ -269,7 +269,7 @@ where `r = α·dt/dx² ≤ 0.25` (von Neumann stability for 2D FTCS).
 | 항목 | 값 |
 |---|---|
 | **로컬 index.html** | 53,763 B |
-| **Vercel alias 응답** | HTTP 200 · 53,763 B (bit-perfect match) |
+| **GitHub Pages 응답** | HTTP 200 · 53,763 B (bit-perfect match) |
 | **의존성** | 없음 (CDN script 0개, `<link>` 0개) |
 | **물리 step** | FTCS Explicit (`r ≤ 0.25` 자동 클램프) |
 | **렌더링** | Canvas 2D ImageData 직접 쓰기 |
@@ -285,7 +285,7 @@ where `r = α·dt/dx² ≤ 0.25` (von Neumann stability for 2D FTCS).
 | 1차 | 2026-07-09 10:34 | 코딩미션 scaffolding — README + placeholder index.html |
 | 2차 | 2026-07-09 11:28 | OpenCode가 FDM 본체 구현 (5-point Laplacian + Inferno LUT + 벽 인터랙션) |
 | 3차 | 2026-07-09 11:42 | 수학 커널 10/10 셀프 테스트 통과 + cold floor lift 버그 수정 |
-| 4차 | 2026-07-09 11:50 | Vercel 배포 + README 다층 v1.0 (현재) |
+| 4차 | 2026-07-09 11:50 | 초기 배포 + README 다층 v1.0 (현재) |
 
 ---
 

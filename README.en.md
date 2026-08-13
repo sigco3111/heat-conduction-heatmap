@@ -11,11 +11,11 @@ Place a hot heat source on a cold metal plate with the mouse and watch the heat 
 
 ## 🔥 Live Demo
 
-> **👉 [https://heat-conduction-heatmap.vercel.app/](https://heat-conduction-heatmap.vercel.app/)** — Run directly in the browser (FDM 60fps, Inferno colormap)
+> **👉 [https://sigco3111.github.io/heat-conduction-heatmap/](https://sigco3111.github.io/heat-conduction-heatmap/)** — Run directly in the browser (FDM 60fps, Inferno colormap)
 
 | | |
 |---|---|
-| ![Demo](https://img.shields.io/badge/Live-Demo-7C3AED?style=for-the-badge&logo=vercel&logoColor=white) | [![Repo](https://img.shields.io/badge/GitHub-sigco3111%2Fheat--conduction--heatmap-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/sigco3111/heat-conduction-heatmap) |
+| ![Demo](https://img.shields.io/badge/Live-Demo-222222?style=for-the-badge&logo=githubpages&logoColor=white) | [![Repo](https://img.shields.io/badge/GitHub-sigco3111%2Fheat--conduction--heatmap-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/sigco3111/heat-conduction-heatmap) |
 | ![Status](https://img.shields.io/badge/Status-Live-22C55E?style=flat-square) | ![Stack](https://img.shields.io/badge/Stack-Vanilla_JS-F7DF1E?style=flat-square&logo=javascript&logoColor=black) |
 | ![License](https://img.shields.io/badge/License-MIT-F1C40F?style=flat-square) | ![Deps](https://img.shields.io/badge/Dependencies-0-9CA3AF?style=flat-square) |
 
@@ -73,7 +73,7 @@ gradient for the heatmap. 모든 의존관계의 코드를 하나의 HTML에
 
 ## 🚀 Quick Start
 
-### Option 1: Live demo (Vercel, easiest)
+### Option 1: Live demo (GitHub Pages, easiest)
 Open the URL in the "Live Demo" section above. Zero external deps, runs immediately.
 
 ### Option 2: Open directly in a browser
@@ -269,7 +269,7 @@ When a neighbor is a wall, substitute its value with `T[c]` → `(neighbor − c
 | Item | Value |
 |---|---|
 | **Local index.html** | 53,763 B |
-| **Vercel alias response** | HTTP 200 · 53,763 B (bit-perfect match) |
+| **GitHub Pages response** | HTTP 200 · 53,763 B (bit-perfect match) |
 | **Dependencies** | None (0 CDN scripts, 0 `<link>` tags) |
 | **Physics step** | FTCS Explicit (`r ≤ 0.25` auto-clamp) |
 | **Rendering** | Canvas 2D ImageData direct write |
@@ -285,7 +285,7 @@ When a neighbor is a wall, substitute its value with `T[c]` → `(neighbor − c
 | Round 1 | 2026-07-09 10:34 | Coding-mission scaffolding — README + placeholder `index.html` |
 | Round 2 | 2026-07-09 11:28 | OpenCode implements FDM core (5-point Laplacian + Inferno LUT + wall interaction) |
 | Round 3 | 2026-07-09 11:42 | Math kernel 10/10 self-test pass + cold floor lift bugfix |
-| Round 4 | 2026-07-09 11:50 | Vercel deployment + multi-layer README v1.0 (this file) |
+| Round 4 | 2026-07-09 11:50 | Initial deployment + multi-layer README v1.0 (this file) |
 
 ---
 
